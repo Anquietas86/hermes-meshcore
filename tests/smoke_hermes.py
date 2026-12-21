@@ -83,10 +83,16 @@ async def check_public_access(adapter, ctx, source) -> None:
     enabled = _get_platform_tools({"platform_toolsets": {"meshcore": names}}, "meshcore")
     assert access.PUBLIC_TOOLSET in enabled, enabled
     # A picked MCP tool must bring its own server (and only that one) into the session.
-    from tools import mcp_tool as core
-    core._mcp_tool_server_names["mcp__homeassistant__ha_get_state"] = "homeassistant"
+    provenance = access.mcp_provenance()
+    tool = "mcp__homeassistant__ha_get_state"
+    provenance[tool] = "homeassistant"
+    if provenance.get(tool) != "homeassistant":
+        print("SKIP: this Hermes exposes no MCP tool->server map, so MCP filtering is untestable here")
+        adapter.settings.public_tools = []
+        adapter._allowlist = None
+        return
     try:
-        adapter.settings.public_tools = ["mcp__homeassistant__ha_get_state"]
+        adapter.settings.public_tools = [tool]
         names = adapter.toolsets_for_source(source)
         assert "no_mcp" not in names and "mcp-homeassistant" in names, names
         config = {"mcp_servers": {"homeassistant": {"command": "true"}, "other": {"command": "true"}},
@@ -94,7 +100,7 @@ async def check_public_access(adapter, ctx, source) -> None:
         enabled = _get_platform_tools(config, "meshcore")
         assert "homeassistant" in enabled and "other" not in enabled, enabled
     finally:
-        core._mcp_tool_server_names.pop("mcp__homeassistant__ha_get_state", None)
+        provenance.pop(tool, None)
     adapter.settings.public_tools = []
     adapter._allowlist = None
 
