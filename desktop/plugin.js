@@ -29,6 +29,7 @@ import {
   ROUTES_AREA,
   SIDEBAR_NAV_AREA,
   STATUSBAR_AREAS,
+  SegmentedControl,
   Select,
   SelectContent,
   SelectItem,
@@ -342,6 +343,7 @@ function ContactsSection({ connected }) {
   })
   const [filter, setFilter] = React.useState('')
   const [page, setPage] = React.useState(0)
+  const [typeFilter, setTypeFilter] = React.useState(() => String(pref('contactsType', 'all') || 'all'))
   const [note, setNote] = React.useState(null)
   const contactsQuery = useQuery({
     queryKey: ['meshcore', 'contacts'],
@@ -354,12 +356,16 @@ function ContactsSection({ connected }) {
   const needle = filter.trim().toLowerCase()
   const matching = contacts.filter(
     contact =>
-      !needle ||
-      String(contact.name || '')
-        .toLowerCase()
-        .includes(needle) ||
-      String(contact.pubkey || '').startsWith(needle)
+      (typeFilter === 'all' || contact.type === typeFilter) &&
+      (!needle ||
+        String(contact.name || '')
+          .toLowerCase()
+          .includes(needle) ||
+        String(contact.pubkey || '').startsWith(needle))
   )
+
+  const countOf = type =>
+    type === 'all' ? contacts.length : contacts.filter(contact => contact.type === type).length
 
   // Keep the card a fixed page high: a 300-contact node otherwise pushes the
   // whole grid down. The page clamps, so a shorter list after a refresh or a
@@ -447,6 +453,23 @@ function ContactsSection({ connected }) {
           setFilter(event.target.value)
           setPage(0)
         }
+      }),
+      jsx('div', {
+        className: 'mt-2',
+        children: jsx(SegmentedControl, {
+          onChange: value => {
+            setTypeFilter(value)
+            setPage(0)
+            setPref('contactsType', value)
+          },
+          options: [
+            { id: 'all', label: `All ${countOf('all')}` },
+            { id: 'repeater', label: `Repeaters ${countOf('repeater')}` },
+            { id: 'client', label: `Clients ${countOf('client')}` },
+            { id: 'room', label: `Rooms ${countOf('room')}` }
+          ],
+          value: typeFilter
+        })
       }),
       contactsQuery.error ? jsx(Msg, { tone: 'error', children: errText(contactsQuery.error) }) : null,
       !connected
@@ -695,9 +718,14 @@ function AdminSection({ adminEnabled }) {
 // ── channels on the node ────────────────────────────────────────────────────
 
 function ChannelsSection({ data }) {
+  const client = useQueryClient()
   const channels = data.channels || {}
   const maxChannels = data.max_channels || 8
-  const monitored = ((data.config || {}).monitor_channels || []).map(String)
+  // The snapshot's config only changes when the gateway restarts, so a toggle
+  // keeps what was just saved here until then.
+  const [savedChannels, setSavedChannels] = React.useState(null)
+  const monitored =
+    savedChannels || ((data.config || {}).monitor_channels || []).map(String)
   const used = Object.keys(channels)
   const free = []
   for (let index = 0; index < maxChannels; index += 1) {
@@ -713,6 +741,29 @@ function ChannelsSection({ data }) {
 
   const effectiveSlot = slot || free[0] || ''
   const isHashtag = name.trim().charAt(0) === '#'
+
+  // Which channels the bot answers in, written straight to .env: the same key
+  // the Settings card edits, so the two never disagree for long.
+  const toggleMonitored = index => {
+    const slotIndex = String(index)
+    const next = monitored.includes(slotIndex)
+      ? monitored.filter(entry => entry !== slotIndex)
+      : [...monitored, slotIndex].sort((a, b) => Number(a) - Number(b))
+    setSavedChannels(next)
+    setBusy(true)
+    post('/config', { monitor_channels: next.join(',') })
+      .then(() => {
+        setMessage(
+          `Channel ${slotIndex} ${next.includes(slotIndex) ? 'added to' : 'removed from'} the bot's channels. Restart the gateway to apply.`
+        )
+        client.invalidateQueries({ queryKey: ['meshcore', 'config'] })
+      })
+      .catch(error => {
+        setSavedChannels(null)
+        setMessage(`Not saved: ${errText(error)}`)
+      })
+      .then(() => setBusy(false))
+  }
 
   const finish = result => {
     setBusy(false)
@@ -819,8 +870,17 @@ function ChannelsSection({ data }) {
                         }),
                         jsx('td', { className: 'px-1 py-0.5', children: channels[index] }),
                         jsx('td', {
-                          className: 'px-1 py-0.5 text-(--ui-text-secondary)',
-                          children: monitored.includes(String(index)) ? 'yes' : 'no'
+                          className: 'px-1 py-0.5',
+                          children: jsx(Tip, {
+                            label: monitored.includes(String(index))
+                              ? 'The bot answers here (click to stop)'
+                              : 'The bot is silent here (click to answer)',
+                            children: jsx(Checkbox, {
+                              checked: monitored.includes(String(index)),
+                              disabled: busy,
+                              onCheckedChange: () => toggleMonitored(index)
+                            })
+                          })
                         }),
                         jsx('td', {
                           className: 'px-1 py-0.5',

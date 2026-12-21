@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.4
+
+### Added
+
+- **Contact type filter.** Segmented chips under the search box: All, Repeaters,
+  Clients, Rooms, each with its count. The choice is remembered with the page
+  size.
+- **"Bot answers" as a toggle.** Each channel row in the Channels card now has a
+  checkbox that writes `MESHCORE_MONITOR_CHANNELS` through `/config`, so you no
+  longer hand-edit a comma list. The row keeps what you just saved, since the
+  gateway's snapshot only changes on restart, and the Settings card is
+  invalidated so the two views agree.
+
 ## 3.0.3
 
 ### Added
