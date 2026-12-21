@@ -19,7 +19,7 @@ are all optional: on any failure we fall back to whole toolsets plus the hook.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -55,30 +55,77 @@ def _registry():
         return None
 
 
-def mcp_server_names() -> Set[str]:
+def _mcp_maps() -> Tuple[Dict[str, str], Dict[str, Dict[str, bool]]]:
+    """``(tool -> server, server key -> {original tool: readOnly})``, live, across Hermes layouts.
+
+    Hermes has moved MCP provenance twice: it lived on the ``tools.mcp_tool`` shim as
+    ``_mcp_tool_server_names`` / ``_tool_read_only_hints``, and now lives on the MCP runtime
+    store (``tools.mcp.models.get_runtime_store()``). Read whichever this Hermes has, so a
+    public sender's tool list is filtered on both. Both dicts are returned live, not copied:
+    a caller that records provenance (the smoke test) must write where the adapter reads.
+    """
     try:
-        from tools import mcp_tool as core
-        return {str(s) for s in core._mcp_tool_server_names.values()}
+        from tools.mcp.models import get_runtime_store  # type: ignore[import-not-found]
+        store = get_runtime_store()
     except Exception:
-        return set()
+        store = None
+    if store is not None:
+        servers = getattr(store, "tool_server_names", None)
+        hints = getattr(store, "tool_read_only_hints", None)
+        if isinstance(servers, dict) or isinstance(hints, dict):
+            return (servers if isinstance(servers, dict) else {},
+                    hints if isinstance(hints, dict) else {})
+    try:
+        from tools import mcp_tool as core  # type: ignore[import-not-found]
+        servers = getattr(core, "_mcp_tool_server_names", None)
+        hints = getattr(core, "_tool_read_only_hints", None)
+        return (servers if isinstance(servers, dict) else {},
+                hints if isinstance(hints, dict) else {})
+    except Exception:
+        return {}, {}
+
+
+def _mcp_naming():
+    """``(prefixed tool name, server key resolver)`` from whichever module this Hermes ships."""
+    try:
+        from tools.mcp.schema import mcp_prefixed_tool_name  # type: ignore[import-not-found]
+        from tools.mcp.models import _resolve_server_key  # type: ignore[import-not-found]
+        return mcp_prefixed_tool_name, _resolve_server_key
+    except Exception:
+        pass
+    try:
+        from tools.mcp_tool_schema import mcp_prefixed_tool_name  # type: ignore[import-not-found]
+        from tools.mcp_tool_scope import _resolve_server_key  # type: ignore[import-not-found]
+        return mcp_prefixed_tool_name, _resolve_server_key
+    except Exception:
+        return None, None
+
+
+def mcp_provenance() -> Dict[str, str]:
+    """The live ``tool name -> MCP server`` map, or an empty dict when Hermes exposes none."""
+    return _mcp_maps()[0]
+
+
+def mcp_server_names() -> Set[str]:
+    return {str(name) for name in mcp_provenance().values() if name}
 
 
 def _mcp_read_only(tool_name: str) -> Optional[bool]:
     """The MCP server's own readOnlyHint for a registered tool; None when unknown."""
+    servers, hints_by_key = _mcp_maps()
+    prefixed_name, resolve_key = _mcp_naming()
+    server = servers.get(tool_name)
+    if not server or prefixed_name is None or resolve_key is None:
+        return None
     try:
-        from tools import mcp_tool as core
-        from tools.mcp_tool_schema import mcp_prefixed_tool_name
-        from tools.mcp_tool_scope import _resolve_server_key
-        server = core._mcp_tool_server_names.get(tool_name)
-        if not server:
-            return None
-        hints = core._tool_read_only_hints.get(_resolve_server_key(server), {})
+        hints = hints_by_key.get(resolve_key(server), {})
         for original, read_only in hints.items():
-            if mcp_prefixed_tool_name(server, original) == tool_name:
+            if prefixed_name(server, original) == tool_name:
                 return bool(read_only)
     except Exception:
         pass
     return None
+
 
 
 def resolve_toolset_tools(name: str) -> Set[str]:
@@ -101,12 +148,7 @@ def catalog(limit_description: int = 160) -> List[Dict[str, Any]]:
     except Exception:
         logger.debug("MeshCore: tool registry unavailable", exc_info=True)
         return []
-    servers = {}
-    try:
-        from tools import mcp_tool as core
-        servers = dict(core._mcp_tool_server_names)
-    except Exception:
-        pass
+    servers = mcp_provenance()
     out = []
     for entry in entries:
         name = getattr(entry, "name", "")
@@ -148,11 +190,7 @@ def names_mcp_server(toolsets: Iterable[str], servers: Optional[Set[str]] = None
 
 def mcp_servers_for(tools: Iterable[str]) -> List[str]:
     """The ``mcp-<server>`` toolsets behind the chosen MCP tools."""
-    try:
-        from tools import mcp_tool as core
-        owners = core._mcp_tool_server_names
-    except Exception:
-        return []
+    owners = mcp_provenance()
     return list(dict.fromkeys(f"mcp-{owners[t]}" for t in tools if owners.get(t)))
 
 

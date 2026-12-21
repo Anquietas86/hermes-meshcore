@@ -37,13 +37,50 @@ class PolicyTests(unittest.TestCase):
             toolsets.TOOLSETS["meshcore"] = saved
 
     def test_chosen_mcp_tools_bring_only_their_server(self):
+        # The shim layout: no tools.mcp package, provenance on tools.mcp_tool.
         core = types.SimpleNamespace(_mcp_tool_server_names={"mcp__homeassistant__ha_get_state": "homeassistant",
                                                              "mcp_openhop_reboot": "openhop"})
         tools_pkg = types.ModuleType("tools")
         tools_pkg.mcp_tool = core
-        saved = {k: sys.modules.get(k) for k in ("tools", "tools.mcp_tool")}
+        # A module imported earlier in this process would be found by the
+        # reader's probe for the newer layout, so hide it for this test too.
+        shadowed = ("tools", "tools.mcp", "tools.mcp.models", "tools.mcp.schema", "tools.mcp_tool")
+        saved = {k: sys.modules.get(k) for k in shadowed}
+        for key in shadowed:
+            sys.modules.pop(key, None)
         sys.modules.update({"tools": tools_pkg, "tools.mcp_tool": core})
         try:
+            names = access.public_toolset_list(["meshcore", "web"], ["mcp__homeassistant__ha_get_state"])
+        finally:
+            for k, v in saved.items():
+                sys.modules.pop(k, None) if v is None else sys.modules.__setitem__(k, v)
+        self.assertEqual(names, ["meshcore", "web", access.PUBLIC_TOOLSET, "mcp-homeassistant"])
+
+    def test_provenance_from_the_runtime_store_layout(self):
+        """Newer Hermes keeps the tool->server map on the MCP runtime store."""
+        store = types.SimpleNamespace(
+            tool_server_names={"mcp__homeassistant__ha_get_state": "homeassistant"},
+            tool_read_only_hints={})
+        models = types.ModuleType("tools.mcp.models")
+        models.get_runtime_store = lambda: store
+        models._resolve_server_key = lambda name, *a, **k: name
+        schema = types.ModuleType("tools.mcp.schema")
+        schema.mcp_prefixed_tool_name = lambda server, tool: f"mcp__{server}__{tool}"
+        tools_pkg = types.ModuleType("tools")
+        mcp_pkg = types.ModuleType("tools.mcp")
+        tools_pkg.mcp = mcp_pkg
+        mcp_pkg.models = models
+        mcp_pkg.schema = schema
+        added = {"tools": tools_pkg, "tools.mcp": mcp_pkg,
+                 "tools.mcp.models": models, "tools.mcp.schema": schema}
+        saved = {k: sys.modules.get(k) for k in added}
+        sys.modules.update(added)
+        try:
+            self.assertEqual(access.mcp_provenance(),
+                             {"mcp__homeassistant__ha_get_state": "homeassistant"})
+            self.assertIs(access.mcp_provenance(), store.tool_server_names,
+                          "the map must be live, so a caller can record provenance")
+            self.assertEqual(access.mcp_server_names(), {"homeassistant"})
             names = access.public_toolset_list(["meshcore", "web"], ["mcp__homeassistant__ha_get_state"])
         finally:
             for k, v in saved.items():

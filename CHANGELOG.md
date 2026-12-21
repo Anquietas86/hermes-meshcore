@@ -24,6 +24,18 @@ SDK. The radio, the tools and the backend routes are unchanged.
 - Reading a contact's key now copies `dm:<prefix>` to the clipboard, for
   pasting into a home channel or watch target.
 
+### Fixed
+
+- **Public-access MCP filtering works on current Hermes.** The plugin read MCP
+  provenance (which server registered a tool) from `tools.mcp_tool`'s private
+  dicts. Hermes moved that state to the MCP runtime store
+  (`tools.mcp.models.get_runtime_store()`) and moved the naming helpers into
+  `tools.mcp.schema` / `tools.mcp.models`, so on current releases the map read
+  empty: a picked MCP tool brought no server (public senders got `no_mcp`
+  instead of `mcp-<server>`) and every MCP tool showed as "not marked" rather
+  than read-only. `access.py` now resolves both layouts, newest first, and the
+  smoke test records provenance through the one map it reads.
+
 ### Added
 
 - A status-bar chip showing live connection state, so a dropped link is

@@ -44,13 +44,16 @@ class DesktopPluginTests(unittest.TestCase):
         self.assertEqual(specifiers - ALLOWED_IMPORTS, set(),
                          "the runtime resolves only @hermes/plugin-sdk, react and react/jsx-runtime")
 
-    def test_plugin_id_matches_folder_and_package(self):
+    def test_plugin_id_matches_package_name(self):
         source = DESKTOP.read_text(encoding="utf-8")
         declared = re.search(r"const PLUGIN_ID = '([^']+)'", source)
         if declared is None:
             self.fail("PLUGIN_ID constant is missing")
         plugin_id = declared.group(1)
-        self.assertEqual(plugin_id, ROOT.name)
+        # Hermes installs a plugin into ~/.hermes/plugins/<plugin.yaml name> and
+        # copies desktop/plugin.js to desktop-plugins/<same name>, where the
+        # loader requires the folder to equal the id. A CI checkout is named
+        # after the repository instead, so pin the manifests, not the checkout.
         self.assertEqual(plugin_id, manifest()["name"])
         self.assertEqual(plugin_id, yaml_field("name"))
 
