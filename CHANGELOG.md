@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.0.3
+
+### Added
+
+- **Live status over a WebSocket.** `plugin_api.py` gains `@router.websocket
+  ("/events")`, which pushes a small `/status`-shaped digest once a second when
+  the snapshot changed. `desktop/plugin.js` subscribes through `ctx.socket`
+  and merges each frame into the cached `/status` query, so a link drop, a
+  returning packet or a new battery reading appears within a second instead of
+  at the next poll. One socket serves the page, the chip and the settings page.
+- Polling stays as the fallback: 5 s when no socket is available (an older
+  host, or an OAuth remote that refuses the dial), 30 s as a safety net when
+  one is.
+
+### Tests
+
+- A WebSocket test opens `/events` with the FastAPI test client and asserts the
+  first frame's shape.
+- The desktop contract test now requires `ctx.socket` to be bound and cleared
+  on dispose.
+
 ## 3.0.2
 
 ### Added

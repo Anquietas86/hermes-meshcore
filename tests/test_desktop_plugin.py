@@ -74,6 +74,8 @@ class DesktopPluginTests(unittest.TestCase):
                       "the Settings ▸ Plugins entry must be feature-detected")
         self.assertIn("ctx.storage", source, "preferences are read through ctx.storage")
         self.assertIn("storage = null", source, "the storage handle is cleared on dispose")
+        self.assertIn("ctx.socket", source, "live status is read through ctx.socket")
+        self.assertIn("'/events'", source, "the page subscribes to the backend's event stream")
 
     def test_every_rest_path_has_a_backend_route(self):
         source = DESKTOP.read_text(encoding="utf-8")

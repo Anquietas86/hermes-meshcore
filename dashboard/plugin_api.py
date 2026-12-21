@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -24,7 +25,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
 _PLUGIN_ROOT = Path(__file__).resolve().parent.parent
@@ -193,6 +194,59 @@ def _public_state() -> Dict[str, Any]:
 @router.get("/status")
 async def get_status():
     return JSONResponse(_public_state())
+
+
+#: How often the /events socket re-reads the snapshot (seconds).
+EVENT_TICK_SECONDS = 1.0
+
+
+def _status_digest() -> Dict[str, Any]:
+    """A small, /status-shaped slice of the snapshot, cheap enough to send each tick."""
+    snap = state.read_state()
+    stats = snap.get("stats") or {}
+    node = snap.get("node") or {}
+    return {
+        "connected": bool(snap.get("connected")),
+        "fresh": bool(snap.get("fresh")),
+        "age_s": snap.get("age_s"),
+        "updated_at": snap.get("updated_at"),
+        "host": snap.get("host"),
+        "port": snap.get("port"),
+        "version": snap.get("version"),
+        "last_message_at": snap.get("last_message_at"),
+        "last_error": snap.get("last_error"),
+        "node": {key: node.get(key) for key in ("name", "pubkey_prefix", "model", "firmware")},
+        "stats": {key: stats.get(key) for key in
+                  ("battery_mv", "uptime_s", "noise", "rssi", "snr", "rx_packets", "tx_packets")},
+        "contacts": snap.get("contacts") or {},
+        "channels": snap.get("channels") or {},
+    }
+
+
+@router.websocket("/events")
+async def status_events(websocket: WebSocket):
+    """Live status: one JSON frame whenever the gateway's snapshot changes.
+
+    The Desktop page polls /status every 5 s as a fallback; this socket makes a
+    link drop and a returning packet show up within a second. Only the digest
+    fields above travel, so the frame stays small on a LAN or a tunnel.
+    """
+    await websocket.accept()
+    last = None
+    try:
+        while True:
+            digest = _status_digest()
+            fingerprint = json.dumps(digest, sort_keys=True, default=str)
+            if fingerprint != last:
+                last = fingerprint
+                await websocket.send_json({"type": "status", "status": digest})
+            await asyncio.sleep(EVENT_TICK_SECONDS)
+    except (WebSocketDisconnect, asyncio.CancelledError):
+        return
+    except Exception:  # noqa: BLE001 - a socket must never take the server down
+        with contextlib.suppress(Exception):
+            await websocket.close()
+        return
 
 
 @router.get("/tools")
