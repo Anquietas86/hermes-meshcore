@@ -1,7 +1,10 @@
 """MeshCore dashboard backend, mounted at ``/api/plugins/meshcore-platform/``.
 
-Hermes imports this file on its own (not as part of the plugin package), so
-the shared ``state`` helpers are loaded by file path. Every request resolves
+Shared by both UI halves: the Desktop Plugin SDK page (``desktop/plugin.js``)
+reaches these routes through ``ctx.rest``, and the legacy web dashboard's
+pointer tab uses the same namespace. Hermes imports this file on its own (not
+as part of the plugin package), so the shared ``state`` helpers are loaded by
+file path. Every request resolves
 the profile through ``hermes_constants.get_hermes_home()``, which the
 dashboard scopes per request on a multi-profile install.
 

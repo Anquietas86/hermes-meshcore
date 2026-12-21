@@ -66,16 +66,21 @@ Python standard library.
   few channel messages, so "what do you think?" makes sense.
 - **Cron and `hermes send` delivery** to `MESHCORE_HOME_CHANNEL`, through the
   running gateway's connection.
-- **Dashboard tab.** It shows node status and stats, a searchable contact
-  list, a remote repeater query form, and settings with a restart button.
-  The settings include the node's host and port, with a "Test connection"
-  button, and the status card says why the gateway can't connect when it
-  can't. If the bot runs in its own Hermes profile, the dashboard finds it
-  even when the dashboard itself is on the default profile.
+- **MeshCore page in Hermes Desktop.** A `/meshcore` page, a sidebar row, a
+  ⌘K command and a status-bar chip, built on the Desktop Plugin SDK
+  (`desktop/plugin.js`). It shows node status and stats, a searchable contact
+  list, a remote repeater query form, channel management, settings with a
+  "Test connection" button and gateway restart, and a public-access tool
+  picker. The status card says why the gateway can not connect when it can
+  not. If the bot runs in its own Hermes profile, the page finds it even when
+  the desktop app is on the default profile.
   You can also add and remove channels on the node from it. A `#name`
   channel gets its key from the name, like the MeshCore app. A private
   channel takes a 32-hex-char key, or the node gets a new random one, which
-  the dashboard shows once so you can share it.
+  the page shows once so you can share it.
+- **Legacy dashboard tab.** The old web dashboard (`hermes dashboard`) keeps
+  a pointer tab at `/meshcore` that explains where the panel moved. That
+  surface is deprecated and read-only now; it has no MeshCore controls.
 
 ## Install
 
@@ -84,9 +89,19 @@ hermes plugins install Anquietas86/hermes-meshcore
 hermes plugins enable meshcore-platform
 ```
 
-Enabling the plugin is also what mounts the dashboard tab's backend. Hermes
-only imports a user plugin's `dashboard/api.py` when the plugin is listed in
-`plugins.enabled`.
+Two enable switches apply, and both start off:
+
+1. `hermes plugins enable meshcore-platform` loads the Python half (the
+   platform adapter and its tools) and mounts the backend routes at
+   `/api/plugins/meshcore-platform/` from `dashboard/plugin_api.py`. Hermes
+   only imports that file when the plugin is listed in `plugins.enabled`.
+2. In Hermes Desktop, open Capabilities ▸ Plugins (Hermes Market ▸ Plugins in
+   the redesign) and switch on **MeshCore** to load the page, sidebar row and
+   status-bar chip from `desktop/plugin.js`. The desktop half needs a restart
+   or **Rescan** after an update before it picks up changes.
+
+The legacy web dashboard is not needed for any of this. Its `/meshcore` tab
+only points at the desktop page.
 
 ## Configure
 
@@ -130,7 +145,7 @@ Then restart: `hermes gateway restart`.
 | `MESHCORE_ADMIN_NODES` | | Operator pubkeys or prefixes (12+ hex chars; full 64-char keys are safest) |
 | `MESHCORE_ADMIN_CHANNELS` | | Channels treated as trusted. Anyone with the channel key can post there |
 | `MESHCORE_PUBLIC_TOOLSETS` | `meshcore,web` | Toolsets for non-admin senders. Keep them read-only (`meshcore_admin` is always removed) |
-| `MESHCORE_PUBLIC_TOOLS` | | Extra single tools for non-admin senders (for example one read-only MCP tool). Easiest to pick on the dashboard |
+| `MESHCORE_PUBLIC_TOOLS` | | Extra single tools for non-admin senders (for example one read-only MCP tool). Easiest to pick on the MeshCore page |
 | `MESHCORE_ADMIN_TOOLSETS` | | Pin admin toolsets. Default: the profile's own `platform_toolsets` |
 | `MESHCORE_HOME_CHANNEL` | | `channel:N` or `dm:<prefix>` for cron delivery |
 | `MESHCORE_BOT_NAME` | node name | Name matched for @mentions |
@@ -195,12 +210,13 @@ behalf for them. Public senders get read-only tools only (`meshcore` and
 `web_extract` is held back even though it is in `web`. It fetches whatever URL
 the model picks, so a stranger could get the model to put your details into a
 URL, or reach hosts on your network. Tick it on the **Public access** card
-(or add it to `MESHCORE_PUBLIC_TOOLS`) if you want strangers to have it.
+on the MeshCore page (or add it to `MESHCORE_PUBLIC_TOOLS`) if you want
+strangers to have it.
 
 If your weather, propagation or mesh data comes from an MCP server or
-another plugin, open just the tools you want on the dashboard's **Public
-access** card. It lists every tool the running gateway has, grouped by
-toolset, and marks each one:
+another plugin, open just the tools you want on the **Public access** card
+of the MeshCore page. It lists every tool the running gateway has, grouped
+by toolset, and marks each one:
 
 - **read-only**: the MCP server says so (its `readOnlyHint`), or it's a
   built-in lookup;
@@ -257,8 +273,8 @@ port, but it has not been tried on real hardware yet. Reports are welcome.
 ## Multi-profile installs
 
 All state is keyed by the active profile's Hermes home. That includes the
-dashboard snapshot, the IPC queue for CLI tools and cron, and the live
-adapter lookup. Two profiles can therefore run different nodes side by side,
+status snapshot the MeshCore page reads, the IPC queue for CLI tools and
+cron, and the live adapter lookup. Two profiles can therefore run different nodes side by side,
 and one profile never answers with another's radio.
 
 ## Development

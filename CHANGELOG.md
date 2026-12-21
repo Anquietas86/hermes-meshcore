@@ -1,5 +1,44 @@
 # Changelog
 
+## 3.0.0
+
+The UI moved from the deprecated web dashboard to the Hermes Desktop Plugin
+SDK. The radio, the tools and the backend routes are unchanged.
+
+### Changed
+
+- **The MeshCore panel is a Hermes Desktop plugin.** `desktop/plugin.js` is a
+  single ESM file on `@hermes/plugin-sdk`. It registers a `/meshcore` page, a
+  sidebar row, a ⌘K command and a status-bar chip (connection dot, node name,
+  click-through). No build step, no bundled JavaScript.
+- **`dashboard/api.py` is now `dashboard/plugin_api.py`**, the name the SDK
+  documents for a plugin's backend. Same routes, same
+  `/api/plugins/meshcore-platform/` mount; `dashboard/manifest.json` declares
+  it and the version.
+- **The legacy web dashboard tab is a pointer only.** `dashboard/legacy-tab.js`
+  replaces the 30 KB React bundle (now deleted) and says where the panel went.
+  That dashboard is deprecated and slated for removal, so it gets no controls.
+- The desktop half ships off by default: it inventories in Capabilities ▸
+  Plugins and registers nothing until the user turns it on, matching the
+  Python half's `plugins.enabled` gate.
+- Reading a contact's key now copies `dm:<prefix>` to the clipboard, for
+  pasting into a home channel or watch target.
+
+### Added
+
+- A status-bar chip showing live connection state, so a dropped link is
+  visible without opening the page.
+- `tests/test_desktop_plugin.py` pins the contract between the halves: the
+  plugin id matches the folder and both manifests, the desktop half imports
+  only `@hermes/plugin-sdk`, `react` and `react/jsx-runtime`, every
+  `ctx.rest` path has a route in `plugin_api.py`, and the manifest's `api`
+  and `entry` files exist.
+
+### Removed
+
+- `dashboard/dist/index.js` — the legacy dashboard bundle, superseded by
+  `desktop/plugin.js`.
+
 ## 2.3.0
 
 ### Security
