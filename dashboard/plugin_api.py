@@ -249,6 +249,26 @@ async def status_events(websocket: WebSocket):
         return
 
 
+#: How the Settings form presents each key.
+CONFIG_KINDS: Dict[str, str] = {
+    "host": "text", "port": "port", "home_channel": "target", "watch_notify": "target",
+    "admin_nodes": "hexlist", "allowed_users": "hexlist",
+    "admin_channels": "channels", "monitor_channels": "channels",
+    "group_allowed_chats": "text", "require_mention": "mention",
+    "enable_dms": "bool", "allow_all_users": "bool",
+    "public_toolsets": "text", "public_tools": "text",
+}
+
+
+@router.get("/config/meta")
+async def get_config_meta():
+    """What the Settings form needs to label each key: its env var and its kind."""
+    return JSONResponse({
+        "fields": {key: {"env": env, "kind": CONFIG_KINDS.get(key, "text")}
+                   for key, (env, _rule) in CONFIG_FIELDS.items()}
+    })
+
+
 @router.get("/tools")
 async def get_tools():
     """What the gateway can offer public senders, and what is open to them now."""

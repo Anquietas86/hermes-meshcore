@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.1.0
+
+### Fixed
+
+- **"Bot answers" checkboxes now fill in.** They were derived from the
+  gateway's status snapshot, which only puts `monitor_channels` in the payload
+  the running gateway was started with. The Channels card now reads
+  `GET /config` — the `.env` file itself, the same source the Settings card
+  edits — and falls back to the snapshot only when `/config` is unavailable.
+  A toggle still shows its result immediately, and the local override is
+  dropped once `/config` agrees.
+
+### Changed — the Settings card
+
+- **Channel pickers.** `monitor_channels`, `admin_channels` and
+  `require_mention` are chips built from the channels the node actually
+  reports ("1 · Hagger Family") instead of hand-typed index lists.
+  `require_mention` has an "Every channel (@mention everywhere)" chip.
+- **People pickers.** `admin_nodes` and `allowed_users` show the trusted
+  contacts as removable chips and a dropdown to add one, rather than a
+  comma-separated hex list. Entries that are not in the contact list stay
+  visible, marked, and still warn.
+- **Inline validation** before a save: TCP port range, 12–64 hex characters,
+  channel indexes, `channel:<n>` / `dm:<prefix>` targets. The Save button says
+  how many fields need fixing and refuses the request.
+- **The env var behind each field** is shown in its hint
+  (`GET /config/meta`), so a value in `.env` can be found by name.
+- Unsaved fields are marked "· unsaved"; **Reload from disk** discards local
+  edits and re-reads `.env`; the dangerous `allow_all_users` toggle and
+  **Restart gateway** move behind an **Advanced** disclosure.
+
 ## 3.0.4
 
 ### Added
