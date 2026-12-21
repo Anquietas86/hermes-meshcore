@@ -102,6 +102,17 @@ class DashboardTests(unittest.TestCase):
         bad = self.client.get(self.url("/admin/result"), params={"request_id": "../../etc"})
         self.assertEqual(bad.status_code, 400)
 
+    def test_config_meta_names_each_env_var(self):
+        r = self.client.get(self.url("/config/meta"))
+        self.assertEqual(r.status_code, 200)
+        fields = r.json()["fields"]
+        self.assertEqual(fields["monitor_channels"], {"env": "MESHCORE_MONITOR_CHANNELS", "kind": "channels"})
+        self.assertEqual(fields["port"]["kind"], "port")
+        self.assertEqual(set(fields), set(fields) & {
+            "host", "port", "home_channel", "watch_notify", "admin_nodes", "allowed_users",
+            "admin_channels", "monitor_channels", "group_allowed_chats", "require_mention",
+            "enable_dms", "allow_all_users", "public_toolsets", "public_tools"})
+
     def test_events_socket_pushes_a_digest(self):
         with self.client.websocket_connect(self.url("/events")) as ws:
             frame = ws.receive_json()

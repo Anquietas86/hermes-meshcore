@@ -3,7 +3,7 @@
   "label": "MeshCore",
   "description": "MeshCore LoRa mesh radio platform adapter for Hermes Agent",
   "icon": "Radio",
-  "version": "3.0.4",
+  "version": "3.1.0",
   "tab": { "path": "/meshcore", "position": "end" },
   "entry": "legacy-tab.js",
   "api": "plugin_api.py"

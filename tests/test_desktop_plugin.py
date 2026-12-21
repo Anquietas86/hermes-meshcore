@@ -76,6 +76,8 @@ class DesktopPluginTests(unittest.TestCase):
         self.assertIn("storage = null", source, "the storage handle is cleared on dispose")
         self.assertIn("ctx.socket", source, "live status is read through ctx.socket")
         self.assertIn("'/events'", source, "the page subscribes to the backend's event stream")
+        self.assertIn("'/config/meta'", source, "field hints name the env var behind each key")
+        self.assertIn("configError(", source, "settings are validated before they are saved")
 
     def test_every_rest_path_has_a_backend_route(self):
         source = DESKTOP.read_text(encoding="utf-8")

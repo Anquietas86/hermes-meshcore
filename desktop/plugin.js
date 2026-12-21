@@ -719,13 +719,24 @@ function AdminSection({ adminEnabled }) {
 
 function ChannelsSection({ data }) {
   const client = useQueryClient()
+  // The editable truth for "bot answers" is .env, which /config reads and
+  // writes; the snapshot's copy of it is only as fresh as the running gateway.
+  const configQuery = useQuery({ queryKey: ['meshcore', 'config'], queryFn: () => api('/config') })
   const channels = data.channels || {}
   const maxChannels = data.max_channels || 8
+  const fromConfig = configQuery.data ? String(configQuery.data.monitor_channels || '') : null
+  const snapshotList = ((data.config || {}).monitor_channels || []).map(String)
   // The snapshot's config only changes when the gateway restarts, so a toggle
-  // keeps what was just saved here until then.
+  // keeps what was just saved here until /config agrees.
   const [savedChannels, setSavedChannels] = React.useState(null)
   const monitored =
-    savedChannels || ((data.config || {}).monitor_channels || []).map(String)
+    savedChannels ||
+    (fromConfig !== null
+      ? fromConfig
+          .split(',')
+          .map(entry => entry.trim())
+          .filter(Boolean)
+      : snapshotList)
   const used = Object.keys(channels)
   const free = []
   for (let index = 0; index < maxChannels; index += 1) {
@@ -738,6 +749,11 @@ function ChannelsSection({ data }) {
   const [busy, setBusy] = React.useState(false)
   const [message, setMessage] = React.useState(null)
   const [confirming, setConfirming] = React.useState(null)
+
+  // Drop the local override once /config has caught up with it.
+  React.useEffect(() => {
+    setSavedChannels(null)
+  }, [fromConfig])
 
   const effectiveSlot = slot || free[0] || ''
   const isHashtag = name.trim().charAt(0) === '#'
@@ -1027,8 +1043,74 @@ const TOGGLES = [
   { key: 'allow_all_users', label: 'Allow everyone (development only)' }
 ]
 
-function ConfigSection({ connected }) {
+/** What is wrong with a value, or null. Mirrors the backend's CONFIG_FIELDS rules. */
+function configError(key, raw) {
+  const text = String(raw == null ? '' : raw).trim()
+  if (key === 'port' && !(/^\d{1,5}$/.test(text) && Number(text) >= 1 && Number(text) <= 65535)) {
+    return 'A TCP port between 1 and 65535.'
+  }
+  if (key === 'admin_nodes' || key === 'allowed_users') {
+    for (const entry of splitList(text)) {
+      if (!/^[0-9a-fA-F]{12,64}$/.test(entry)) return `“${entry}” is not 12–64 hex characters.`
+    }
+  }
+  if (key === 'monitor_channels' || key === 'admin_channels' || key === 'require_mention') {
+    if (!(key === 'require_mention' && text === 'true')) {
+      for (const entry of splitList(text)) {
+        if (!/^\d{1,3}$/.test(entry)) return `“${entry}” is not a channel index.`
+      }
+    }
+  }
+  if (key === 'home_channel' || key === 'watch_notify') {
+    if (text && !/^(?:channel:\d{1,3}|dm:[0-9a-f]{8,64})$/.test(text)) {
+      return 'Use channel:<index> or dm:<pubkey prefix>.'
+    }
+  }
+  return null
+}
+
+/** Toggle chips: pick from known options; any other saved value stays as a chip. */
+function ChipPicker({ options, selected, onChange, empty }) {
+  const known = new Set(options.map(option => option.value))
+  const extras = selected
+    .filter(value => !known.has(value))
+    .map(value => ({ value, label: `${value} (not known)`, extra: true }))
+  const all = [...options, ...extras]
+  if (!all.length) return jsx('span', { className: cn(HINT, 'block'), children: empty || 'Nothing to pick yet.' })
+  const toggle = value => {
+    const next = selected.includes(value)
+      ? selected.filter(entry => entry !== value)
+      : [...selected, value]
+    onChange(next)
+  }
+  return jsx('div', {
+    className: 'flex flex-wrap gap-1',
+    children: all.map(option =>
+      jsx(
+        'button',
+        {
+          type: 'button',
+          'aria-pressed': selected.includes(option.value),
+          className: cn(
+            'cursor-pointer rounded-full border px-2 py-0.5 text-[0.7rem]',
+            selected.includes(option.value)
+              ? 'border-(--ui-accent) bg-(--ui-accent-soft) text-(--ui-text-primary)'
+              : 'border-(--ui-stroke-quaternary) text-(--ui-text-secondary) hover:text-(--ui-text-primary)',
+            option.extra && 'italic'
+          ),
+          onClick: () => toggle(option.value),
+          children: option.label
+        },
+        option.value
+      )
+    )
+  })
+}
+
+function ConfigSection({ connected, data }) {
+  const client = useQueryClient()
   const configQuery = useQuery({ queryKey: ['meshcore', 'config'], queryFn: () => api('/config') })
+  const metaQuery = useQuery({ queryKey: ['meshcore', 'config-meta'], queryFn: () => api('/config/meta') })
   const contactsQuery = useQuery({
     queryKey: ['meshcore', 'contacts'],
     queryFn: () => api('/contacts'),
@@ -1037,18 +1119,40 @@ function ConfigSection({ connected }) {
   const [edits, setEdits] = React.useState({})
   const [busy, setBusy] = React.useState(false)
   const [message, setMessage] = React.useState(null)
+  const [advanced, setAdvanced] = React.useState(false)
 
   const config = configQuery.data || null
+  const meta = (metaQuery.data && metaQuery.data.fields) || {}
+  const channels = data.channels || {}
   const people = ((contactsQuery.data && contactsQuery.data.contacts) || []).filter(
     contact => contact.type === 'client'
   )
+  const everyone = (contactsQuery.data && contactsQuery.data.contacts) || []
 
-  const value = key =>
-    Object.prototype.hasOwnProperty.call(edits, key) ? edits[key] : String(config[key] || '')
-
+  const value = key => (Object.prototype.hasOwnProperty.call(edits, key) ? edits[key] : String(config[key] || ''))
   const set = (key, next) => setEdits(current => ({ ...current, [key]: next }))
+  const dirty = key => Object.prototype.hasOwnProperty.call(edits, key)
+  const error = key => (dirty(key) ? configError(key, edits[key]) : null)
 
+  const envOf = key => (meta[key] && meta[key].env) || ''
+  const hintOf = field => (envOf(field.key) ? `${field.hint} · ${envOf(field.key)}` : field.hint)
+  const labelOf = field => (dirty(field.key) ? `${field.label} · unsaved` : field.label)
+
+  const channelOptions = Object.keys(channels).map(index => ({
+    value: String(index),
+    label: `${index} · ${channels[index]}`
+  }))
+  const contactOptions = everyone.map(contact => ({
+    value: String(contact.pubkey_prefix),
+    label: contact.name || String(contact.pubkey_prefix)
+  }))
+
+  const invalid = Object.keys(edits).filter(key => configError(key, edits[key]))
+
+  // Every save carries only the keys that changed, so untouched fields keep
+  // whatever .env already had.
   const save = () => {
+    if (!Object.keys(edits).length || invalid.length) return
     setBusy(true)
     post('/config', edits)
       .then(() => {
@@ -1056,7 +1160,7 @@ function ConfigSection({ connected }) {
         setMessage('Saved. Restart the gateway to apply.')
         return configQuery.refetch()
       })
-      .catch(error => setMessage(`Not saved: ${errText(error)}`))
+      .catch(caught => setMessage(`Not saved: ${errText(caught)}`))
       .then(() => setBusy(false))
   }
 
@@ -1075,7 +1179,7 @@ function ConfigSection({ connected }) {
           setMessage(`❌ ${response.host}:${response.port}: ${response.error}`)
         }
       })
-      .catch(error => setMessage(errText(error)))
+      .catch(caught => setMessage(errText(caught)))
       .then(() => setBusy(false))
   }
 
@@ -1083,39 +1187,187 @@ function ConfigSection({ connected }) {
     setBusy(true)
     post('/restart')
       .then(() => setMessage('Restart requested.'))
-      .catch(error => setMessage(errText(error)))
+      .catch(caught => setMessage(errText(caught)))
       .then(() => setBusy(false))
   }
 
-  // Keys in a pubkey list that match none of the node's client contacts.
+  // Keys in a pubkey list that match none of the node's contacts.
   const strangers = key => {
-    if (!people.length || (key !== 'admin_nodes' && key !== 'allowed_users')) return []
-    return String(value(key) || '')
-      .toLowerCase()
-      .split(',')
-      .map(part => part.trim())
-      .filter(entry => entry && !people.some(contact => String(contact.pubkey).indexOf(entry) === 0))
+    if (!everyone.length || (key !== 'admin_nodes' && key !== 'allowed_users')) return []
+    return splitList(value(key)).filter(
+      entry => !everyone.some(contact => String(contact.pubkey).indexOf(entry.toLowerCase()) === 0)
+    )
   }
 
-  const textField = field => {
-    const odd = strangers(field.key)
-    return jsx(
+  const errorLine = key =>
+    error(key) ? jsx('span', { className: cn(WARN, 'mt-1 block'), children: error(key) }) : null
+
+  const warnLine = key => {
+    const odd = strangers(key)
+    return odd.length
+      ? jsx('span', {
+          className: cn(WARN, 'mt-1 block'),
+          children: `⚠️ Not in the node’s contacts: ${odd.join(', ')}`
+        })
+      : null
+  }
+
+  const textField = field =>
+    jsx(
       'div',
       {
         children: jsxs(Field, {
-          label: field.label,
-          hint: field.hint,
+          label: labelOf(field),
+          hint: hintOf(field),
           children: [
             jsx(Input, {
               value: value(field.key),
               onChange: event => set(field.key, event.target.value)
             }),
-            odd.length
-              ? jsx('span', {
-                  className: cn(WARN, 'mt-1 block'),
-                  children: `⚠️ Not in the node’s contacts: ${odd.join(', ')}`
+            errorLine(field.key),
+            warnLine(field.key)
+          ]
+        })
+      },
+      field.key
+    )
+
+  const chipField = field =>
+    jsx(
+      'div',
+      {
+        children: jsxs(Field, {
+          label: labelOf(field),
+          hint: hintOf(field),
+          children: [
+            jsx(ChipPicker, {
+              options: field.key === 'admin_channels' || field.key === 'monitor_channels'
+                ? channelOptions
+                : contactOptions,
+              selected: splitList(value(field.key)),
+              onChange: next =>
+                set(
+                  field.key,
+                  next
+                    .slice()
+                    .sort((a, b) =>
+                      field.key === 'admin_channels' || field.key === 'monitor_channels'
+                        ? Number(a) - Number(b)
+                        : a.localeCompare(b)
+                    )
+                    .join(',')
+                ),
+              empty:
+                field.key === 'admin_channels' || field.key === 'monitor_channels'
+                  ? 'The node has not reported its channels yet.'
+                  : 'The node has no contacts yet.'
+            }),
+            errorLine(field.key),
+            warnLine(field.key)
+          ]
+        })
+      },
+      field.key
+    )
+
+  // Pubkey lists are picked from contacts, not typed: chips for what is
+  // already trusted, and one dropdown to add another (a sparse mesh can have
+  // hundreds of contacts, so they do not all become chips).
+  const peopleField = field => {
+    const selected = splitList(value(field.key))
+    const labelOfValue = entry => {
+      const match = everyone.find(contact =>
+        String(contact.pubkey).toLowerCase().startsWith(String(entry).toLowerCase())
+      )
+      return match ? match.name || String(match.pubkey_prefix) : `${entry} (not a contact)`
+    }
+    const addable = everyone.filter(
+      contact => !selected.some(entry => String(contact.pubkey).toLowerCase().startsWith(String(entry).toLowerCase()))
+    )
+    const remove = entry => set(field.key, selected.filter(keep => keep !== entry).join(','))
+    return jsx(
+      'div',
+      {
+        children: jsxs(Field, {
+          label: labelOf(field),
+          hint: hintOf(field),
+          children: [
+            selected.length
+              ? jsx('div', {
+                  className: 'mb-1 flex flex-wrap gap-1',
+                  children: selected.map(entry =>
+                    jsx(
+                      'button',
+                      {
+                        type: 'button',
+                        className:
+                          'cursor-pointer rounded-full border border-(--ui-stroke-quaternary) px-2 py-0.5 text-[0.7rem] text-(--ui-text-secondary) hover:text-(--ui-red)',
+                        title: 'Remove',
+                        onClick: () => remove(entry),
+                        children: `${labelOfValue(entry)} ×`
+                      },
+                      entry
+                    )
+                  )
                 })
-              : null
+              : null,
+            addable.length
+              ? jsxs(Select, {
+                  value: '',
+                  onValueChange: next => next && set(field.key, [...selected, next].join(',')),
+                  children: [
+                    jsx(SelectTrigger, {
+                      className: 'w-56',
+                      children: jsx(SelectValue, { placeholder: 'Add a contact…' })
+                    }),
+                    jsx(SelectContent, {
+                      children: addable.map(contact =>
+                        jsx(
+                          SelectItem,
+                          {
+                            value: String(contact.pubkey_prefix),
+                            children: `${contact.name || contact.pubkey_prefix} (${contact.type})`
+                          },
+                          contact.pubkey
+                        )
+                      )
+                    })
+                  ]
+                })
+              : null,
+            errorLine(field.key),
+            warnLine(field.key)
+          ]
+        })
+      },
+      field.key
+    )
+  }
+
+  const mentionField = field => {
+    const current = value(field.key)
+    const all = current === 'true'
+    const selected = all ? [] : splitList(current)
+    return jsx(
+      'div',
+      {
+        children: jsxs(Field, {
+          label: labelOf(field),
+          hint: hintOf(field),
+          children: [
+            jsx(ChipPicker, {
+              options: [
+                { value: 'true', label: 'Every channel (@mention everywhere)' },
+                ...channelOptions.filter(option => option.value !== 'true')
+              ],
+              selected: all ? ['true'] : selected,
+              onChange: next => {
+                if (next.includes('true') && !all) return set(field.key, 'true')
+                const withoutAll = next.filter(entry => entry !== 'true')
+                set(field.key, withoutAll.length ? withoutAll.join(',') : '')
+              }
+            }),
+            errorLine(field.key)
           ]
         })
       },
@@ -1135,8 +1387,8 @@ function ConfigSection({ connected }) {
       'div',
       {
         children: jsxs(Field, {
-          label: field.label,
-          hint: field.hint,
+          label: labelOf(field),
+          hint: hintOf(field),
           children: [
             jsxs('div', {
               className: 'flex gap-1.5',
@@ -1172,6 +1424,7 @@ function ConfigSection({ connected }) {
                   : null
               ]
             }),
+            errorLine(field.key),
             unknown
               ? jsx('span', {
                   className: cn(WARN, 'mt-1 block'),
@@ -1184,6 +1437,32 @@ function ConfigSection({ connected }) {
       field.key
     )
   }
+
+  const toggleField = toggle =>
+    jsxs(
+      'label',
+      {
+        className: 'flex items-center gap-1.5 text-xs text-(--ui-text-secondary)',
+        children: [
+          jsx(Checkbox, {
+            checked:
+              String(value(toggle.key)).toLowerCase() === 'true' ||
+              (toggle.key === 'enable_dms' && value(toggle.key) === ''),
+            onCheckedChange: checked => set(toggle.key, checked ? 'true' : 'false')
+          }),
+          jsx('span', { children: toggle.label })
+        ]
+      },
+      toggle.key
+    )
+
+  const group = (title, children) =>
+    jsxs('div', {
+      children: [
+        jsx('div', { className: cn(HEADING, 'mt-4'), children: title }),
+        jsx('div', { className: 'grid gap-2 sm:grid-cols-2', children })
+      ]
+    })
 
   const body = () => {
     if (configQuery.error) return jsx(Msg, { tone: 'error', children: errText(configQuery.error) })
@@ -1207,46 +1486,47 @@ function ConfigSection({ connected }) {
             })
           ]
         }),
-        jsx('div', { className: cn(HEADING, 'mt-4'), children: 'Notifications' }),
-        jsxs('div', {
-          className: 'grid gap-2 sm:grid-cols-2',
-          children: TARGET_FIELDS.map(targetField)
-        }),
-        jsx('div', { className: cn(HEADING, 'mt-4'), children: 'Behaviour' }),
-        jsxs('div', {
-          className: 'grid gap-2 sm:grid-cols-2',
-          children: BEHAVIOUR_FIELDS.map(textField)
-        }),
+        group('Channels', [
+          chipField({ key: 'monitor_channels', label: BEHAVIOUR_FIELDS[0].label, hint: BEHAVIOUR_FIELDS[0].hint }),
+          chipField({ key: 'admin_channels', label: BEHAVIOUR_FIELDS[3].label, hint: BEHAVIOUR_FIELDS[3].hint }),
+          mentionField({ key: 'require_mention', label: BEHAVIOUR_FIELDS[1].label, hint: BEHAVIOUR_FIELDS[1].hint })
+        ]),
+        group('People', [
+          peopleField({ key: 'admin_nodes', label: BEHAVIOUR_FIELDS[4].label, hint: BEHAVIOUR_FIELDS[4].hint }),
+          peopleField({ key: 'allowed_users', label: BEHAVIOUR_FIELDS[5].label, hint: BEHAVIOUR_FIELDS[5].hint })
+        ]),
+        group('Notifications', TARGET_FIELDS.map(targetField)),
+        group('Everyone else', [
+          textField({ key: 'group_allowed_chats', label: BEHAVIOUR_FIELDS[2].label, hint: BEHAVIOUR_FIELDS[2].hint }),
+          textField({ key: 'public_toolsets', label: BEHAVIOUR_FIELDS[6].label, hint: BEHAVIOUR_FIELDS[6].hint })
+        ]),
         jsxs('div', {
           className: 'mt-3 flex flex-wrap gap-3',
-          children: TOGGLES.map(toggle =>
-            jsxs(
-              'label',
-              {
-                className: 'flex items-center gap-1.5 text-xs text-(--ui-text-secondary)',
-                children: [
-                  jsx(Checkbox, {
-                    checked:
-                      String(value(toggle.key)).toLowerCase() === 'true' ||
-                      (toggle.key === 'enable_dms' && value(toggle.key) === ''),
-                    onCheckedChange: checked => set(toggle.key, checked ? 'true' : 'false')
-                  }),
-                  jsx('span', { children: toggle.label })
-                ]
-              },
-              toggle.key
-            )
-          )
+          children: TOGGLES.filter(toggle => toggle.key !== 'allow_all_users').map(toggleField)
         }),
         jsxs('div', {
           className: 'mt-4 flex flex-wrap items-center gap-2',
           children: [
             jsx(Button, {
-              disabled: busy || !Object.keys(edits).length,
+              disabled: busy || !Object.keys(edits).length || invalid.length > 0,
               onClick: save,
               size: 'sm',
               variant: 'default',
-              children: 'Save'
+              children: invalid.length
+                ? `Fix ${invalid.length} field${invalid.length === 1 ? '' : 's'} to save`
+                : Object.keys(edits).length
+                  ? 'Save'
+                  : 'Saved'
+            }),
+            jsx(Button, {
+              disabled: busy || !Object.keys(edits).length,
+              onClick: () => {
+                setEdits({})
+                setMessage(null)
+              },
+              size: 'sm',
+              variant: 'text',
+              children: 'Revert'
             }),
             jsx(Button, {
               disabled: busy,
@@ -1257,20 +1537,40 @@ function ConfigSection({ connected }) {
               },
               size: 'sm',
               variant: 'text',
-              children: 'Revert'
+              children: 'Reload from disk'
             }),
             jsx(Button, {
-              disabled: busy,
-              onClick: restart,
+              onClick: () => setAdvanced(!advanced),
               size: 'sm',
-              variant: 'secondary',
-              children: 'Restart gateway'
-            }),
-            Object.keys(edits).length
-              ? jsx('span', { className: HINT, children: 'Unsaved changes' })
-              : null
+              variant: 'text',
+              children: advanced ? 'Advanced ▾' : 'Advanced ▸'
+            })
           ]
         }),
+        advanced
+          ? jsxs('div', {
+              className: 'mt-3 space-y-2',
+              children: [
+                jsx('div', {
+                  className: cn(HEADING, 'font-semibold text-(--ui-text-secondary)'),
+                  children: 'Advanced'
+                }),
+                jsx(Button, {
+                  disabled: busy,
+                  onClick: restart,
+                  size: 'sm',
+                  variant: 'secondary',
+                  children: 'Restart gateway'
+                }),
+                TOGGLES.filter(toggle => toggle.key === 'allow_all_users').map(toggleField),
+                jsx('span', {
+                  className: cn(HINT, 'block'),
+                  children:
+                    'The Development toggle lets any sender use the bot, including strangers on the mesh. Leave it off outside a bench test.'
+                })
+              ]
+            })
+          : null,
         jsx(Msg, { children: message })
       ]
     })
@@ -1591,7 +1891,7 @@ function MeshCorePage() {
             jsx(StatusSection, { data }),
             jsx(AdminSection, { adminEnabled }),
             jsx(ChannelsSection, { data }),
-            jsx(ConfigSection, { connected }),
+            jsx(ConfigSection, { connected, data }),
             jsx(PublicAccessSection, { connected }),
             jsx(ContactsSection, { connected })
           ]
