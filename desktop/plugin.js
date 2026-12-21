@@ -23,6 +23,8 @@ import {
   Checkbox,
   Codicon,
   Input,
+  KEYBINDS_AREA,
+  ListRow,
   PALETTE_AREA,
   ROUTES_AREA,
   SIDEBAR_NAV_AREA,
@@ -48,6 +50,16 @@ const STATUS_INTERVAL_MS = 5000
 // not by this module, so they cannot receive `ctx` as an argument.
 let rest = null
 let clipboard = null
+let storage = null
+
+/** A remembered preference (`ctx.storage`, namespaced per plugin). */
+function pref(key, fallback) {
+  return storage ? storage.get(key, fallback) : fallback
+}
+
+function setPref(key, value) {
+  if (storage) storage.set(key, value)
+}
 
 function api(path, options) {
   if (!rest) {
@@ -271,8 +283,13 @@ function StatusSection({ data }) {
 
 // ── contacts ────────────────────────────────────────────────────────────────
 
+const PAGE_SIZES = [15, 25, 50]
+
 function ContactsSection({ connected }) {
-  const PAGE_SIZE = 15
+  const [pageSize, setPageSize] = React.useState(() => {
+    const saved = Number(pref('contactsPageSize', 15))
+    return PAGE_SIZES.includes(saved) ? saved : 15
+  })
   const [filter, setFilter] = React.useState('')
   const [page, setPage] = React.useState(0)
   const [note, setNote] = React.useState(null)
@@ -297,10 +314,10 @@ function ContactsSection({ connected }) {
   // Keep the card a fixed page high: a 300-contact node otherwise pushes the
   // whole grid down. The page clamps, so a shorter list after a refresh or a
   // new filter never lands on an empty page.
-  const pages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
+  const pages = Math.max(1, Math.ceil(matching.length / pageSize))
   const current = Math.min(page, pages - 1)
-  const first = current * PAGE_SIZE
-  const visible = matching.slice(first, first + PAGE_SIZE)
+  const first = current * pageSize
+  const visible = matching.slice(first, first + pageSize)
 
   const copyKey = contact => {
     const text = `dm:${contact.pubkey_prefix}`
@@ -310,14 +327,14 @@ function ContactsSection({ connected }) {
   }
 
   const footer =
-    matching.length > PAGE_SIZE
+    matching.length > pageSize
       ? jsxs('div', {
           className:
             'mt-3 flex items-center gap-1.5 gap-x-2 border-t border-(--ui-stroke-quaternary) pt-2 text-[0.7rem] text-(--ui-text-tertiary)',
           children: [
             jsx('span', {
               className: 'tabular-nums',
-              children: `${first + 1}–${Math.min(first + PAGE_SIZE, matching.length)} of ${matching.length}`
+              children: `${first + 1}–${Math.min(first + pageSize, matching.length)} of ${matching.length}`
             }),
             jsx('span', { className: 'ml-auto', children: `page ${current + 1} / ${pages}` }),
             jsx(Button, {
@@ -346,7 +363,32 @@ function ContactsSection({ connected }) {
   return jsxs(Section, {
     title: 'Contacts',
     icon: '👥',
-    aside: jsx(Badge, { variant: 'muted', size: 'xs', children: dash(contacts.length) }),
+    aside: jsxs('div', {
+      className: 'flex items-center gap-1.5',
+      children: [
+        jsx(Badge, { variant: 'muted', size: 'xs', children: dash(contacts.length) }),
+        jsxs(Select, {
+          value: String(pageSize),
+          onValueChange: next => {
+            const size = Number(next)
+            setPageSize(size)
+            setPage(0)
+            setPref('contactsPageSize', size)
+          },
+          children: [
+            jsx(SelectTrigger, {
+              className: 'h-6 px-1.5 text-[0.65rem]',
+              children: jsx(SelectValue, {})
+            }),
+            jsx(SelectContent, {
+              children: PAGE_SIZES.map(size =>
+                jsx(SelectItem, { value: String(size), children: `${size} / page` }, size)
+              )
+            })
+          ]
+        })
+      ]
+    }),
     children: [
       jsx(Input, {
         placeholder: 'Filter by name or pubkey…',
@@ -435,8 +477,8 @@ function ContactsSection({ connected }) {
 const FALLBACK_COMMANDS = ['status', 'telemetry', 'neighbours', 'acl', 'owner', 'clock', 'regions']
 
 function AdminSection({ adminEnabled }) {
-  const [node, setNode] = React.useState('')
-  const [command, setCommand] = React.useState('status')
+  const [node, setNode] = React.useState(() => String(pref('adminNode', '') || ''))
+  const [command, setCommand] = React.useState(() => String(pref('adminCommand', 'status') || 'status'))
   const [busy, setBusy] = React.useState(false)
   const [result, setResult] = React.useState(null)
   const timer = React.useRef(null)
@@ -520,7 +562,10 @@ function AdminSection({ adminEnabled }) {
             label: 'Node',
             children: jsxs(Select, {
               value: node,
-              onValueChange: setNode,
+              onValueChange: value => {
+              setNode(value)
+              setPref('adminNode', value)
+            },
               children: [
                 jsx(SelectTrigger, {
                   className: 'w-full',
@@ -545,7 +590,10 @@ function AdminSection({ adminEnabled }) {
             label: 'Query',
             children: jsxs(Select, {
               value: command,
-              onValueChange: setCommand,
+              onValueChange: value => {
+                setCommand(value)
+                setPref('adminCommand', value)
+              },
               children: [
                 jsx(SelectTrigger, {
                   className: 'w-full',
@@ -1299,6 +1347,72 @@ function PublicAccessSection({ connected }) {
   return jsx(Section, { title: 'Public access', icon: '🔓', children: body() })
 }
 
+// ── shared actions ──────────────────────────────────────────────────────────
+
+function sendAdvert() {
+  return post('/advert').then(
+    () => host.notify({ kind: 'info', message: 'MeshCore advert queued' }),
+    error => host.notify({ kind: 'error', message: `Advert failed: ${errText(error)}` })
+  )
+}
+
+// ── Settings ▸ Plugins entry ────────────────────────────────────────────────
+
+function MeshCoreSettings() {
+  const status = useStatus()
+  const data = status.data || {}
+  const node = data.node || {}
+  const connected = !!data.connected
+
+  const row = (title, description, action) =>
+    jsx(ListRow, { title, description, action })
+
+  return jsxs('div', {
+    children: [
+      row(
+        'Connection',
+        data.host ? `${data.host}:${data.port}${data.profile ? ` · profile ${data.profile}` : ''}` : 'No node configured',
+        jsx(Badge, {
+          variant: connected ? 'success' : data.fresh === false ? 'warn' : 'destructive',
+          children: connected ? 'Connected' : 'Disconnected'
+        })
+      ),
+      row('Node', node.name ? `${node.name} · ${node.pubkey_prefix}` : 'The gateway has not read the node yet'),
+      row(
+        'Contacts',
+        data.contacts ? `${dash(data.contacts.total)} known (${dash(data.contacts.repeaters)} repeaters)` : null,
+        jsx(Button, {
+          onClick: () => host.navigate(PAGE_PATH),
+          size: 'xs',
+          variant: 'text',
+          children: 'Open page'
+        })
+      ),
+      row(
+        'Flood advert',
+        'Announce this node to the mesh again.',
+        jsx(Button, {
+          disabled: !connected,
+          onClick: () => sendAdvert(),
+          size: 'xs',
+          variant: 'secondary',
+          children: 'Send'
+        })
+      ),
+      row(
+        'Virtual mesh map',
+        'The status bar chip shows the link; the page shows the rest.',
+        jsx(Button, {
+          onClick: () => host.navigate(PAGE_PATH),
+          size: 'xs',
+          variant: 'text',
+          children: 'MeshCore'
+        })
+      )
+    ]
+  })
+}
+
 // ── page ────────────────────────────────────────────────────────────────────
 
 function MeshCorePage() {
@@ -1423,6 +1537,7 @@ const plugin = {
   defaultEnabled: false,
   register(ctx) {
     rest = ctx.rest
+    storage = ctx.storage
     clipboard =
       ctx.os && typeof ctx.os.writeClipboard === 'function'
         ? text => ctx.os.writeClipboard(text)
@@ -1431,6 +1546,7 @@ const plugin = {
     ctx.onDispose(() => {
       rest = null
       clipboard = null
+      storage = null
     })
 
     ctx.registerMany([
@@ -1457,12 +1573,41 @@ const plugin = {
         }
       },
       {
+        id: 'open-key',
+        area: KEYBINDS_AREA,
+        data: {
+          id: 'meshcore.open',
+          category: 'view',
+          defaults: ['mod+alt+m'],
+          label: 'Open MeshCore',
+          run: () => host.navigate(PAGE_PATH)
+        }
+      },
+      {
+        id: 'advert-key',
+        area: KEYBINDS_AREA,
+        data: {
+          id: 'meshcore.advert',
+          category: 'view',
+          defaults: ['mod+alt+a'],
+          label: 'MeshCore: send flood advert',
+          run: () => sendAdvert()
+        }
+      },
+      {
         id: 'chip',
         area: STATUSBAR_AREAS.right,
         order: 70,
         render: () => jsx(MeshCoreChip, {})
       }
     ])
+
+    ctx.registerSettingsPage?.({
+      id: 'meshcore',
+      title: 'MeshCore',
+      icon: 'radio-tower',
+      render: () => jsx(MeshCoreSettings, {})
+    })
   }
 }
 

@@ -64,8 +64,16 @@ class DesktopPluginTests(unittest.TestCase):
 
     def test_registers_page_nav_palette_and_chip(self):
         source = DESKTOP.read_text(encoding="utf-8")
-        for area in ("ROUTES_AREA", "SIDEBAR_NAV_AREA", "PALETTE_AREA", "STATUSBAR_AREAS.right"):
+        for area in ("ROUTES_AREA", "SIDEBAR_NAV_AREA", "PALETTE_AREA", "STATUSBAR_AREAS.right",
+                     "KEYBINDS_AREA"):
             self.assertIn(f"area: {area}", source, f"{area} contribution is missing")
+
+    def test_settings_page_and_prefs_are_wired(self):
+        source = DESKTOP.read_text(encoding="utf-8")
+        self.assertIn("ctx.registerSettingsPage?.(", source,
+                      "the Settings ▸ Plugins entry must be feature-detected")
+        self.assertIn("ctx.storage", source, "preferences are read through ctx.storage")
+        self.assertIn("storage = null", source, "the storage handle is cleared on dispose")
 
     def test_every_rest_path_has_a_backend_route(self):
         source = DESKTOP.read_text(encoding="utf-8")
