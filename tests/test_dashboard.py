@@ -102,6 +102,14 @@ class DashboardTests(unittest.TestCase):
         bad = self.client.get(self.url("/admin/result"), params={"request_id": "../../etc"})
         self.assertEqual(bad.status_code, 400)
 
+    def test_events_socket_pushes_a_digest(self):
+        with self.client.websocket_connect(self.url("/events")) as ws:
+            frame = ws.receive_json()
+        self.assertEqual(frame["type"], "status")
+        self.assertIn("connected", frame["status"])
+        self.assertFalse(frame["status"]["connected"])
+        self.assertIn("stats", frame["status"])
+
     def test_channel_endpoints(self):
         r = self.client.post(self.url("/channels"), json={"index": 2, "name": "#x"})
         self.assertEqual(r.status_code, 503)

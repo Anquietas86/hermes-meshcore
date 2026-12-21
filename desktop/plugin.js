@@ -37,7 +37,8 @@ import {
   Tip,
   cn,
   host,
-  useQuery
+  useQuery,
+  useQueryClient
 } from '@hermes/plugin-sdk'
 import * as React from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
@@ -51,6 +52,7 @@ const STATUS_INTERVAL_MS = 5000
 let rest = null
 let clipboard = null
 let storage = null
+let socket = null
 
 /** A remembered preference (`ctx.storage`, namespaced per plugin). */
 function pref(key, fallback) {
@@ -170,13 +172,61 @@ function Field({ label, hint, children }) {
 
 // ── queries ─────────────────────────────────────────────────────────────────
 
-function useStatus() {
-  return useQuery({
-    queryKey: ['meshcore', 'status'],
+const STATUS_KEY = ['meshcore', 'status']
+
+/** Overlay a pushed digest onto the cached /status payload, two levels deep. */
+function mergeStatus(previous, digest) {
+  return {
+    ...previous,
+    ...digest,
+    node: { ...(previous.node || {}), ...(digest.node || {}) },
+    stats: { ...(previous.stats || {}), ...(digest.stats || {}) }
+  }
+}
+
+// One socket for the whole plugin, however many components want live data.
+let liveRefs = 0
+let liveOff = null
+
+/**
+ * `/status` plus the live `/events` socket.
+ *
+ * The socket pushes a small digest within a second of a change, so a link drop
+ * or a returning packet shows up without waiting for a poll. Polling stays as
+ * the fallback: every 5 s when no socket is available (an older host, or an
+ * OAuth remote that refuses the dial), and every 30 s as a safety net when one
+ * is.
+ */
+function useLiveStatus() {
+  const client = useQueryClient()
+  const status = useQuery({
+    queryKey: STATUS_KEY,
     queryFn: () => api('/status'),
-    refetchInterval: STATUS_INTERVAL_MS,
+    refetchInterval: socket ? 30_000 : STATUS_INTERVAL_MS,
     staleTime: 2000
   })
+
+  React.useEffect(() => {
+    if (!socket) return undefined
+    liveRefs += 1
+    if (liveRefs === 1) {
+      liveOff = socket('/events', frame => {
+        if (!frame || frame.type !== 'status' || !frame.status) return
+        client.setQueryData(STATUS_KEY, previous =>
+          previous ? mergeStatus(previous, frame.status) : previous
+        )
+      })
+    }
+    return () => {
+      liveRefs -= 1
+      if (liveRefs === 0 && liveOff) {
+        liveOff()
+        liveOff = null
+      }
+    }
+  }, [client])
+
+  return status
 }
 
 // ── node status ─────────────────────────────────────────────────────────────
@@ -1359,7 +1409,7 @@ function sendAdvert() {
 // ── Settings ▸ Plugins entry ────────────────────────────────────────────────
 
 function MeshCoreSettings() {
-  const status = useStatus()
+  const status = useLiveStatus()
   const data = status.data || {}
   const node = data.node || {}
   const connected = !!data.connected
@@ -1416,7 +1466,7 @@ function MeshCoreSettings() {
 // ── page ────────────────────────────────────────────────────────────────────
 
 function MeshCorePage() {
-  const status = useStatus()
+  const status = useLiveStatus()
   const data = status.data || null
   const connected = !!(data && data.connected)
   const adminEnabled = !!((data && data.config && data.config.admin_enabled) || false)
@@ -1494,7 +1544,7 @@ function MeshCorePage() {
 // ── status bar ──────────────────────────────────────────────────────────────
 
 function MeshCoreChip() {
-  const status = useStatus()
+  const status = useLiveStatus()
   const data = status.data
 
   if (!data) return null
@@ -1538,6 +1588,7 @@ const plugin = {
   register(ctx) {
     rest = ctx.rest
     storage = ctx.storage
+    socket = typeof ctx.socket === 'function' ? ctx.socket : null
     clipboard =
       ctx.os && typeof ctx.os.writeClipboard === 'function'
         ? text => ctx.os.writeClipboard(text)
@@ -1547,6 +1598,7 @@ const plugin = {
       rest = null
       clipboard = null
       storage = null
+      socket = null
     })
 
     ctx.registerMany([
