@@ -1,16 +1,19 @@
 name: meshcore-platform
 label: MeshCore
 kind: platform
-version: 2.3.0
+version: 3.0.0
 description: >
   MeshCore LoRa mesh platform for Hermes Agent. Talks to a MeshCore
   companion radio over TCP and relays channel messages and DMs to the
   agent. Speaks the companion binary protocol directly (stdlib only).
+  Ships a Hermes Desktop page (/meshcore) built on the Desktop Plugin SDK.
 author: Josh Hagger
 provides_tools:
   - meshcore_contact
   - meshcore_nearby
   - meshcore_admin
+provides_hooks:
+  - pre_tool_call
 requires_env:
   - name: MESHCORE_HOST
     description: "Companion node hostname or IP (TCP), or serial:/dev/ttyUSB0 for USB (experimental)"

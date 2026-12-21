@@ -15,7 +15,7 @@ try:
 except ImportError:  # pragma: no cover
     FastAPI = None
 
-API = Path(__file__).resolve().parent.parent / "dashboard" / "api.py"
+API = Path(__file__).resolve().parent.parent / "dashboard" / "plugin_api.py"
 
 
 @unittest.skipIf(FastAPI is None, "fastapi not installed")
