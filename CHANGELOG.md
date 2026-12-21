@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.0.2
+
+### Added
+
+- **Preferences that survive a reload.** `ctx.storage` keeps the contact page
+  size (15 / 25 / 50, picked in the card header) and the last repeater and
+  query chosen in the remote-query form.
+- **Settings ▸ Plugins entry.** A MeshCore page under Settings shows the
+  connection, node and contact counts, with buttons to open the page and send a
+  flood advert. Feature-detected, so a host without
+  `registerSettingsPage` still loads the plugin.
+- **Keybinds.** ⌘⌥M opens MeshCore and ⌘⌥A sends a flood advert, both
+  rebindable in Settings ▸ Keybinds and listed in the ⌘K palette.
+- A shared `sendAdvert()` action, so the page, the keybind and the settings
+  row report success and failure the same way.
+
 ## 3.0.1
 
 ### Changed
