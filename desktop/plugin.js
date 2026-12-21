@@ -272,7 +272,9 @@ function StatusSection({ data }) {
 // ── contacts ────────────────────────────────────────────────────────────────
 
 function ContactsSection({ connected }) {
+  const PAGE_SIZE = 15
   const [filter, setFilter] = React.useState('')
+  const [page, setPage] = React.useState(0)
   const [note, setNote] = React.useState(null)
   const contactsQuery = useQuery({
     queryKey: ['meshcore', 'contacts'],
@@ -283,16 +285,22 @@ function ContactsSection({ connected }) {
 
   const contacts = (contactsQuery.data && contactsQuery.data.contacts) || []
   const needle = filter.trim().toLowerCase()
-  const shown = contacts
-    .filter(
-      contact =>
-        !needle ||
-        String(contact.name || '')
-          .toLowerCase()
-          .includes(needle) ||
-        String(contact.pubkey || '').startsWith(needle)
-    )
-    .slice(0, 300)
+  const matching = contacts.filter(
+    contact =>
+      !needle ||
+      String(contact.name || '')
+        .toLowerCase()
+        .includes(needle) ||
+      String(contact.pubkey || '').startsWith(needle)
+  )
+
+  // Keep the card a fixed page high: a 300-contact node otherwise pushes the
+  // whole grid down. The page clamps, so a shorter list after a refresh or a
+  // new filter never lands on an empty page.
+  const pages = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
+  const current = Math.min(page, pages - 1)
+  const first = current * PAGE_SIZE
+  const visible = matching.slice(first, first + PAGE_SIZE)
 
   const copyKey = contact => {
     const text = `dm:${contact.pubkey_prefix}`
@@ -300,6 +308,40 @@ function ContactsSection({ connected }) {
       .then(() => setNote(`Copied ${text} (${contact.name || 'contact'})`))
       .catch(() => setNote(`Copy failed — use ${text}`))
   }
+
+  const footer =
+    matching.length > PAGE_SIZE
+      ? jsxs('div', {
+          className:
+            'mt-3 flex items-center gap-1.5 gap-x-2 border-t border-(--ui-stroke-quaternary) pt-2 text-[0.7rem] text-(--ui-text-tertiary)',
+          children: [
+            jsx('span', {
+              className: 'tabular-nums',
+              children: `${first + 1}–${Math.min(first + PAGE_SIZE, matching.length)} of ${matching.length}`
+            }),
+            jsx('span', { className: 'ml-auto', children: `page ${current + 1} / ${pages}` }),
+            jsx(Button, {
+              disabled: current === 0,
+              onClick: () => setPage(current - 1),
+              size: 'micro',
+              variant: 'text',
+              children: 'Prev'
+            }),
+            jsx(Button, {
+              disabled: current >= pages - 1,
+              onClick: () => setPage(current + 1),
+              size: 'micro',
+              variant: 'text',
+              children: 'Next'
+            })
+          ]
+        })
+      : matching.length
+        ? jsx('div', {
+            className: 'mt-5 text-[0.7rem] text-(--ui-text-tertiary)',
+            children: `${matching.length} contact${matching.length === 1 ? '' : 's'}`
+          })
+        : null
 
   return jsxs(Section, {
     title: 'Contacts',
@@ -309,82 +351,80 @@ function ContactsSection({ connected }) {
       jsx(Input, {
         placeholder: 'Filter by name or pubkey…',
         value: filter,
-        onChange: event => setFilter(event.target.value)
+        onChange: event => {
+          setFilter(event.target.value)
+          setPage(0)
+        }
       }),
       contactsQuery.error ? jsx(Msg, { tone: 'error', children: errText(contactsQuery.error) }) : null,
       !connected
         ? jsx(Msg, { children: 'The gateway is not connected, so the node’s contact list is unavailable.' })
         : null,
-      jsx('div', {
-        className: 'mt-2 max-h-[340px] overflow-auto',
-        children: jsxs('table', {
-          className: 'w-full border-collapse text-[0.72rem]',
-          children: [
-            jsx('thead', {
-              children: jsx('tr', {
-                className: 'text-(--ui-text-tertiary)',
-                children: ['Name', 'Type', 'Hops', 'Pubkey', 'Heard'].map(label =>
-                  jsx(
-                    'th',
+      jsxs('table', {
+        className: 'mt-2 w-full border-collapse text-[0.72rem]',
+        children: [
+          jsx('thead', {
+            children: jsx('tr', {
+              className: 'text-(--ui-text-tertiary)',
+              children: ['Name', 'Type', 'Hops', 'Pubkey', 'Heard'].map(label =>
+                jsx(
+                  'th',
+                  { className: 'px-1 py-1 text-left font-medium', children: label },
+                  label
+                )
+              )
+            })
+          }),
+          jsx('tbody', {
+            children: visible.length
+              ? visible.map(contact =>
+                  jsxs(
+                    'tr',
                     {
-                      className: 'sticky top-0 bg-(--ui-bg-card) px-1 py-1 text-left font-medium',
-                      children: label
+                      className: 'border-b border-(--ui-stroke-quaternary) last:border-0',
+                      children: [
+                        jsx('td', { className: 'px-1 py-0.5', children: contact.name || '—' }),
+                        jsx('td', {
+                          className: 'px-1 py-0.5 text-(--ui-text-secondary)',
+                          children: contact.type
+                        }),
+                        jsx('td', {
+                          className: 'px-1 py-0.5 text-(--ui-text-secondary)',
+                          children: contact.hops < 0 ? 'flood' : dash(contact.hops)
+                        }),
+                        jsx('td', {
+                          className: 'px-1 py-0.5 font-mono text-[0.7rem]',
+                          children: jsx(Tip, {
+                            label: `Copy dm:${contact.pubkey_prefix}`,
+                            children: jsx('button', {
+                              className:
+                                'cursor-pointer rounded-[3px] text-(--ui-text-secondary) hover:text-(--ui-text-primary) hover:underline',
+                              onClick: () => copyKey(contact),
+                              type: 'button',
+                              children: contact.pubkey_prefix
+                            })
+                          })
+                        }),
+                        jsx('td', {
+                          className: 'px-1 py-0.5 text-(--ui-text-tertiary)',
+                          children: ago(contact.last_advert)
+                        })
+                      ]
                     },
-                    label
+                    contact.pubkey
                   )
                 )
-              })
-            }),
-            jsx('tbody', {
-              children: shown.length
-                ? shown.map(contact =>
-                    jsxs(
-                      'tr',
-                      {
-                        className: 'border-b border-(--ui-stroke-quaternary) last:border-0',
-                        children: [
-                          jsx('td', { className: 'px-1 py-0.5', children: contact.name || '—' }),
-                          jsx('td', {
-                            className: 'px-1 py-0.5 text-(--ui-text-secondary)',
-                            children: contact.type
-                          }),
-                          jsx('td', {
-                            className: 'px-1 py-0.5 text-(--ui-text-secondary)',
-                            children: contact.hops < 0 ? 'flood' : dash(contact.hops)
-                          }),
-                          jsx('td', {
-                            className: 'px-1 py-0.5 font-mono text-[0.7rem]',
-                            children: jsx(Tip, {
-                              label: `Copy dm:${contact.pubkey_prefix}`,
-                              children: jsx('button', {
-                                className:
-                                  'cursor-pointer rounded-[3px] text-(--ui-text-secondary) hover:text-(--ui-text-primary) hover:underline',
-                                onClick: () => copyKey(contact),
-                                type: 'button',
-                                children: contact.pubkey_prefix
-                              })
-                            })
-                          }),
-                          jsx('td', {
-                            className: 'px-1 py-0.5 text-(--ui-text-tertiary)',
-                            children: ago(contact.last_advert)
-                          })
-                        ]
-                      },
-                      contact.pubkey
-                    )
-                  )
-                : jsx('tr', {
-                    children: jsx('td', {
-                      className: 'px-1 py-2 text-(--ui-text-tertiary)',
-                      colSpan: 5,
-                      children: contactsQuery.isLoading ? 'Loading…' : 'No contacts match.'
-                    })
+              : jsx('tr', {
+                  children: jsx('td', {
+                    className: 'px-1 py-2 text-(--ui-text-tertiary)',
+                    colSpan: 5,
+                    children: contactsQuery.isLoading ? 'Loading…' : 'No contacts match.'
                   })
-            })
-          ]
-        })
+                })
+          })
+        ]
       }),
+      footer,
       jsx(Msg, { children: note })
     ]
   })
@@ -1327,9 +1367,9 @@ function MeshCorePage() {
             jsx(StatusSection, { data }),
             jsx(AdminSection, { adminEnabled }),
             jsx(ChannelsSection, { data }),
-            jsx(ContactsSection, { connected }),
             jsx(ConfigSection, { connected }),
-            jsx(PublicAccessSection, { connected })
+            jsx(PublicAccessSection, { connected }),
+            jsx(ContactsSection, { connected })
           ]
         })
       })

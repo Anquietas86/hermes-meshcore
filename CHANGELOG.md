@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.1
+
+### Changed
+
+- The Contacts card pages the list, 15 rows a page, with a `1–15 of 312` count
+  and Prev / Next. A node with hundreds of contacts no longer pushes the rest
+  of the page down. Filtering resets to page 1, and the page clamps when the
+  list shrinks.
+- Contacts moves to the end of the page grid, so status, repeater query,
+  channels, settings and public access come first.
+
 ## 3.0.0
 
 The UI moved from the deprecated web dashboard to the Hermes Desktop Plugin
